@@ -2,3 +2,4 @@
 *_files/
 .ipynb_checkpoints/
 .Rhistory
+.devcontainer/
