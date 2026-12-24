@@ -1,0 +1,65 @@
+---
+title: "Body mass of Palmer penguins"
+author: "Taisei"
+date: today
+format:
+  html:
+    embed-resources: true   # HTML 1ファイルにまとめる
+execute:
+  warning: false
+---
+
+## 目的
+ペンギンの体重を種間、生息島間で比較する。
+
+## データ
+R 4.5以降に標準で入っている `penguins`（344個体）。体重がNAの個体は除外した。
+
+```{r}
+#| label: setup
+library(tidyverse)
+peng <- penguins |> filter(!is.na(body_mass))
+```
+
+## 結果
+
+```{r}
+#| label: tbl-summary
+mass <- peng |>
+    group_by(species) |>
+    summarise(
+        mean = mean(body_mass),
+        sd = sd(body_mass),
+        n = n()
+    )
+knitr::kable(mass, digits = 1)
+```
+
+```{r}
+#| label: fig-mass
+#| fig-cap: "Body mass by species"
+p_mass <- peng |>
+    ggplot(aes(x = species, y = body_mass)) +
+    geom_boxplot(outlier.shape = NA) +
+    geom_jitter(width = 0.2, height = 0) +
+    labs(
+        x = "Species",
+        y = "Body mass (g)"
+    )
+p_mass
+```
+
+```{r}
+#| label: fig-mass-island
+#| fig-cap: "Body mass by species and island"
+p_mass_island <- p_mass + facet_wrap(~ island)
+p_mass_island
+```
+
+## 考察
+見た目上、Adelie, Chinstrapに体重差はみられないが、Gentooはその2種に比べて重い。また、種と島が交絡しているため、島全体での比較はできない。ただし3島すべてに生息するAdelieに限ると、見た目上、島間で体重に差は見られない。
+
+## 実行環境
+```{r}
+sessionInfo()
+```
