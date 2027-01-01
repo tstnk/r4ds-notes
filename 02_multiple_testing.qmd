@@ -1,0 +1,164 @@
+---
+title: "Multiple testing: why we use adjusted p-values"
+author: "tstnk"
+date: today
+format:
+  html:
+    embed-resources: true
+execute:
+  warning: true
+---
+
+<!--
+MSMB 6章（https://www.huber.embl.de/msmb/06-chap.html）の課題シート。
+各 Q の下にコードと答え（日本語で可、1〜3行）を書く。
+◎ = 人に説明できるまで / ○ = 意味がわかる / △ = 存在を知っている
+-->
+
+```{r}
+#| label: setup
+library(tidyverse)
+set.seed(2026)
+```
+
+# 第1回：検定の基礎（6.1〜6.6、○）
+
+**Q1.** 差のない2群（各10個体、`rnorm(10)` 同士）を `t.test()` で比べ、p値を1つ出す。
+seed を変えて数回実行し、p値が毎回変わることを確認する。p値とは何の確率か、1行で書く。
+```{r}
+null_x <- rnorm(10)
+null_y <- rnorm(10)
+t.test(null_x, null_y)$p.value
+```
+p < 0.05
+p値とは、帰無仮説を仮定したとき、得られた値かそれ以上に極端な値が出る確率のことを指す。
+
+**Q2.** 第1種の過誤と第2種の過誤を、「差がない遺伝子」「差がある遺伝子」という言葉を使って1行ずつ書く。
+
+第1種の過誤：差がない遺伝子を差があると判断してしまう誤り
+第2種の過誤：差がある遺伝子を差がないと判断してしまう誤り
+
+**Q3（p値ハッキングの実演）.** 差のない2群について、t検定・Wilcoxon検定・外れ値を1つ除いたt検定の3通りを試し、
+最小のp値だけを報告する、を1000回繰り返す。p < 0.05 になる割合は 5% より大きいか？ なぜか？
+```{r}
+p_min <- replicate(1000, {
+  x <- rnorm(10)
+  x_trim <- x[-which.max(abs(x - mean(x)))]
+  y <- rnorm(10)
+  p1 <- t.test(x, y)$p.value
+  p2 <- wilcox.test(x, y)$p.value
+  p3 <- t.test(x_trim, y)$p.value
+  min(c(p1, p2, p3))
+})
+mean(p_min < 0.05)
+```
+
+まず、p値はその定義から、p < 0.05になる確率は５％程度である。ここで、各試行で３通りの検定をして最小のpを報告すると、報告されるp < 0.05になる可能性が大きくなる。その結果、p < 0.05になる割合が５％より大きくなる。
+
+# 第2回：多重検定（6.7〜6.9、◎ 最重要）
+
+**Q4（偽陽性の数）.** 差のない2群のt検定を1000回行い、p値のベクトル `p_null` を作る。
+```{r}
+p_null <- replicate(1000, t.test(rnorm(10), rnorm(10))$p.value)
+hist(p_null)
+```
+- `sum(p_null < 0.05)` はいくつか。理論値はいくつか。：51になった。理論値は、５％なので50。
+- 2万遺伝子なら偽陽性はおよそ何個か。：5％が偽陽性なので、1000個。
+- `hist(p_null)` の形を1行で説明する。どのp_nullでもヒストグラムの高さがおよそ同じ、一様分布になる。
+
+**Q5（真実がわかっている混合データ）.** 900個は差なし、100個は差あり（片方の群を `rnorm(10, mean = 1.5)`）で計1000回検定し、
+各検定が本当に差ありかを `truth`（TRUE/FALSE）で持つ。
+`p.adjust()` で 補正なし / `"bonferroni"` / `"BH"` の3通りについて、閾値0.05で次の表を作る：
+
+| 方法 | 有意の数 | うち偽陽性 | 偽陽性の割合（FDP） | 見逃した本物の数 |
+|---|---|---|---|---|
+
+```{r}
+truth <- rep(c(FALSE, TRUE), c(900, 100))
+p <- sapply(truth, function(d) {
+  x <- rnorm(10)
+  y <- rnorm(10, mean = ifelse(d, 1.5, 0))
+  t.test(x, y)$p.value
+})
+evaluate <- function(p_adj) {
+  sig <- p_adj < 0.05
+  c(n_sig = sum(sig),
+    fp = sum(sig & !truth),
+    fdp = sum(sig & !truth) / sum(sig),
+    fn = sum(!sig & truth)
+  )
+}
+summary <- rbind(
+  unadjusted = evaluate(p),
+  bonferroni = evaluate(p.adjust(p, "bonferroni")),
+  bh = evaluate(p.adjust(p, "BH"))
+)
+rownames(summary) <- c("補正なし", "bonferroni", "BH")
+knitr::kable(summary, col.names = c("項目", "有意の数", "うち偽陽性", "偽陽性の割合（FDP）", "見逃した本物の数"))
+```
+
+bonferroni補正はFWER、BH法はFDRを抑えている。
+
+**Q6（BHを手で実装）.** p値を小さい順に並べ、`p(i) <= i / m * 0.05` を満たす最大の i までを有意とする関数を書き、
+Q5の結果が `p.adjust(p, "BH") < 0.05` と一致することを確かめる。
+```{r}
+bh_evaluate <- function(p, alpha = 0.05) {
+  p_sort <- sort(p)
+  m <- length(p_sort)
+  ok <- p_sort <= alpha * seq_len(m) / m
+
+  if (!any(ok)) return(rep(FALSE, length(p)))
+
+  k <- max(which(ok))
+  cutoff <- p_sort[k]
+  p <= cutoff
+}
+all(bh_evaluate(p) == (p.adjust(p, "BH") <= 0.05))
+```
+
+
+**Q7（実データ）.** airway データで DESeq2 を回す。
+```{r}
+library(airway); library(DESeq2)
+data("airway")
+airway$dex <- relevel(airway$dex, "untrt")
+dds <- DESeqDataSet(airway, design = ~ cell + dex)
+dds <- DESeq(dds)
+res <- results(dds)
+```
+- `res$pvalue` のヒストグラムを描き、Q4の `p_null` と形を比べる。0付近の山は何を意味するか。
+```{r}
+hist(res$pvalue)
+```
+
+p_null はほぼ平らだが、res$pvalue は0付近に高い山がある。差がない遺伝子に加え、差がある（帰無仮説が間違っている）遺伝子が混ざっているため、平らな高さを超えた分のやまとしてあらわれている。
+
+- `padj < 0.05` と `padj < 0.1` の遺伝子数を数える（`na.rm = TRUE`）。
+```{r}
+sum(res$padj < 0.05, na.rm = TRUE)
+sum(res$padj < 0.1, na.rm = TRUE)
+```
+
+- `padj` が NA の遺伝子があるのはなぜか（ヒント：`?results` の independent filtering）。
+低カウント、0カウント、極端な外れ値を除いているから。
+
+**Q8（誤解チェック）.** 「padj < 0.05 の遺伝子は、1つ1つが95%の確率で本物の差がある」は正しいか。Q5の表を根拠に答える。
+正しくない。全体としてのFDRを抑えているのであって、1つ1つの遺伝子についてはコントロールしていない。
+
+# 第3回：発展（6.10〜6.11、△）
+
+**Q9.** local FDR は、通常のFDRと何が違うか。1行で書く。
+優位であったテスト内全体でのFDRと、あるp値周辺の非常に狭い区間内だけのFDR。
+
+**Q10（任意）.** `IHW::ihw(pvalue ~ baseMean, data = as.data.frame(res), alpha = 0.1)` を実行し、
+`rejections()` を BH の `sum(res$padj < 0.1, na.rm = TRUE)` と比べる。IHW は何を共変量として使って検出力を上げているか。
+
+# まとめ（第4回）
+
+**Q11（面接想定）.** 「なぜ p ではなく padj で判断するのか」を、何も見ずに3文で書く。
+検定をたくさんやるとき、Pだけで判断すると、偽陽性が増える。padj はfdrを抑える。だから、padjで棄却するかしないかを判断する。
+
+## 実行環境
+```{r}
+sessionInfo()
+```
